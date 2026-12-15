@@ -32,20 +32,21 @@
     <section class="panel">
       <div class="panel-head"><div><h2>Code Analyzer</h2><p>Paste Python code below, then run the analysis.</p></div><button type="button" class="ghost" id="loadExample">Load example</button></div>
       <textarea id="code" spellcheck="false" placeholder="Paste Python code here..."></textarea>
-      <div class="form-foot"><span class="engine" id="engine"><i></i><span id="engineText">Loading Python engine…</span> <button type="button" class="ghost" id="retry" hidden style="padding:4px 10px;font-size:12px">Retry</button></span><button class="primary" id="analyze" type="button" disabled>Analyze Code →</button></div>
+      <div class="form-foot"><span class="engine" id="engine"><i></i><span id="engineText">Loading analyzer…</span> <button type="button" class="ghost" id="retry" hidden style="padding:4px 10px;font-size:12px">Retry</button></span><button class="primary" id="analyze" type="button" disabled>Analyze Code →</button></div>
     </section>
 
     <p id="engineDetail" class="muted" style="font-size:12px;margin:8px 4px 0;word-break:break-all"></p>
     <div id="results" hidden></div>
 
     <section class="features">
-      <div class="feature"><span>01</span><h3>Static Analysis</h3><p>Measures complexity, duplication, nesting, functions, classes, and other indicators using Python's AST.</p></div>
+      <div class="feature"><span>01</span><h3>Static Analysis</h3><p>Measures complexity, duplication, nesting, functions, classes, and other indicators from the code's syntax tree.</p></div>
       <div class="feature"><span>02</span><h3>AI Classification</h3><p>A Random Forest classifies the analyzed sample as healthy or potentially problematic.</p></div>
       <div class="feature"><span>03</span><h3>Actionable Report</h3><p>Highlights detected issues and provides focused recommendations for improvement.</p></div>
     </section>
   </main>
   <footer>Graduation Project • AI-Based Code Health Monitoring System</footer>
 
+  <script src="analyzer.js?v=3"></script>
   <script>
     const EXAMPLE = `def calculate_total(items):
     total = 0
@@ -72,86 +73,23 @@
       $('engineText').textContent = text;
     }
 
-    const WASM_PARTS = 4;
-    const SOURCES = [
-      { name: 'local', base: new URL('pyodide/', location.href).href },
-      { name: 'jsdelivr', base: 'https://cdn.jsdelivr.net/pyodide/v0.26.4/full/' },
-      { name: 'unpkg', base: 'https://unpkg.com/pyodide@0.26.4/' },
-    ];
-    const realFetch = window.fetch.bind(window);
-
-    function loadScript(url) {
-      return new Promise((resolve, reject) => {
-        const el = document.createElement('script');
-        el.src = url;
-        el.onload = resolve;
-        el.onerror = () => reject(new Error('Could not load ' + url));
-        document.head.appendChild(el);
-      });
-    }
-
-    // The WebAssembly file (10 MB) is stored in small parts in this repo; stitch them back together.
-    function installWasmShim(base) {
-      window.fetch = async (input, init) => {
-        const url = input instanceof Request ? input.url : String(input);
-        if (url.startsWith(base) && /pyodide\.asm\.wasm(\?|$)/.test(url)) {
-          const buffers = [];
-          for (let i = 0; i < WASM_PARTS; i++) {
-            const r = await realFetch(base + 'pyodide.asm.wasm.part' + i);
-            if (!r.ok) throw new Error('Could not load Python engine part ' + (i + 1));
-            buffers.push(await r.arrayBuffer());
-          }
-          return new Response(new Blob(buffers), { headers: { 'Content-Type': 'application/wasm' } });
-        }
-        return realFetch(input, init);
-      };
-    }
-
-    async function startPyodide() {
-      if (!window.WebAssembly) throw new Error('This browser does not support WebAssembly.');
-      const errors = [];
-      for (const src of SOURCES) {
-        try {
-          setEngine('', 'Loading Python engine (' + src.name + ')… first load can take a minute');
-          window.fetch = realFetch;
-          await loadScript(src.base + 'pyodide.js');
-          if (src.name === 'local') installWasmShim(src.base);
-          const py = await Promise.race([
-            loadPyodide({ indexURL: src.base }),
-            new Promise((_, rej) => setTimeout(() => rej(new Error('timed out after 90 s')), 90000)),
-          ]);
-          window.fetch = realFetch;
-          return py;
-        } catch (e) {
-          window.fetch = realFetch;
-          console.error('Pyodide source failed:', src.name, e);
-          errors.push(src.name + ': ' + (e && e.message ? e.message : e));
-        }
-      }
-      throw new Error(errors.join(' | '));
-    }
-
+    // The analyzer runs as plain JavaScript (analyzer.js), so it works on every browser, phones included.
     async function init() {
       btn.disabled = true;
       $('retry').hidden = true;
       $('engineDetail').textContent = '';
+      setEngine('', 'Loading analyzer…');
       try {
-        const pyodide = await startPyodide();
-        const files = ['analyzer.py', 'forest.py', 'engine.py'];
-        for (const f of files) {
-          const r = await fetch(f);
-          if (!r.ok) throw new Error('Could not load ' + f);
-          pyodide.FS.writeFile(f, await r.text());
-        }
-        const modelRes = await fetch('model.json');
-        if (!modelRes.ok) throw new Error('Could not load model.json');
-        engine = pyodide.pyimport('engine');
-        engine.load(await modelRes.text());
-        setEngine('ready', 'Engine ready');
+        if (!window.CodeHealth) throw new Error('analyzer.js did not load');
+        const res = await fetch('model.json?v=3');
+        if (!res.ok) throw new Error('Could not load model.json (HTTP ' + res.status + ')');
+        const forest = new CodeHealth.Forest(await res.json());
+        engine = { run: (src) => CodeHealth.run(src, forest) };
+        setEngine('ready', 'Analyzer ready');
         btn.disabled = false;
       } catch (e) {
         console.error(e);
-        setEngine('fail', 'Could not load the Python engine. Check your connection, then press Retry.');
+        setEngine('fail', 'Could not load the analyzer. Check your connection, then press Retry.');
         $('engineDetail').textContent = (e && e.message) ? e.message : String(e);
         $('retry').hidden = false;
       }
@@ -194,7 +132,7 @@
       if (!src.trim()) { resultsEl.hidden = false; resultsEl.innerHTML = '<div class="alert error">Please provide Python source code.</div>'; return; }
       if (src.length > 512 * 1024) { resultsEl.hidden = false; resultsEl.innerHTML = '<div class="alert error">The submitted code is too large. Please keep it below 512 KB.</div>'; return; }
       let r;
-      try { r = JSON.parse(engine.run(src)); }
+      try { r = engine.run(src); }
       catch (e) { r = { valid: false, error: 'Unexpected error: ' + e.message }; }
       resultsEl.hidden = false;
       render(src, r);
