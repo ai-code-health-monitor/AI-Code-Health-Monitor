@@ -28,6 +28,18 @@ def test_complex_code_generates_issue():
     assert len(result["issues"]) >= 1
 
 
+def test_forest_json_matches_expectations():
+    import json
+    sys.path.insert(0, str(ROOT / "docs"))
+    from forest import Forest
+    forest = Forest(json.loads((ROOT / "docs" / "model.json").read_text()))
+    tidy = analyze_code("def add(a, b):\n    return a + b\n")
+    assert forest.predict(tidy["features"])["label"] == "Healthy"
+    messy = {"cyclomatic_complexity": 18, "code_duplication": 5, "unused_variables": 5, "max_nesting": 6,
+             "avg_function_length": 40.0, "long_functions": 3, "lines_of_code": 300, "functions": 10, "classes": 2}
+    assert forest.predict(messy)["label"] == "Potentially Problematic"
+
+
 if __name__ == "__main__":
     import pytest
     raise SystemExit(pytest.main([__file__, "-q"]))
