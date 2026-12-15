@@ -1,0 +1,141 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>AI Code Health Monitor</title>
+  <link rel="stylesheet" href="style.css">
+  <style>
+    .engine{display:inline-flex;align-items:center;gap:8px;font-size:13px;color:var(--muted)}
+    .engine i{width:9px;height:9px;border-radius:50%;background:#f79009;display:inline-block}
+    .engine.ready i{background:#12b76a}
+    .engine.fail i{background:#f04438}
+    button:disabled{opacity:.55;cursor:not-allowed}
+    #results{margin-top:28px}
+    #results .panel,#results .grid{margin-top:20px}
+  </style>
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand"><span class="brand-mark">AI</span><div><strong>Code Health Monitor</strong><small>Intelligent static analysis</small></div></div>
+    <span class="badge">Python Prototype</span>
+  </header>
+  <main class="container">
+    <section class="hero">
+      <div>
+        <p class="eyebrow">AI-BASED CODE HEALTH MONITORING SYSTEM</p>
+        <h1>Check the health of your Python code.</h1>
+        <p class="hero-copy">Submit Python source code and receive static quality indicators, an AI classification, detected issues, and practical recommendations. Everything runs in your browser; your code is never uploaded.</p>
+      </div>
+    </section>
+
+    <section class="panel">
+      <div class="panel-head"><div><h2>Code Analyzer</h2><p>Paste Python code below, then run the analysis.</p></div><button type="button" class="ghost" id="loadExample">Load example</button></div>
+      <textarea id="code" spellcheck="false" placeholder="Paste Python code here..."></textarea>
+      <div class="form-foot"><span class="engine" id="engine"><i></i><span id="engineText">Loading Python engine…</span></span><button class="primary" id="analyze" type="button" disabled>Analyze Code →</button></div>
+    </section>
+
+    <div id="results" hidden></div>
+
+    <section class="features">
+      <div class="feature"><span>01</span><h3>Static Analysis</h3><p>Measures complexity, duplication, nesting, functions, classes, and other indicators using Python's AST.</p></div>
+      <div class="feature"><span>02</span><h3>AI Classification</h3><p>A Random Forest classifies the analyzed sample as healthy or potentially problematic.</p></div>
+      <div class="feature"><span>03</span><h3>Actionable Report</h3><p>Highlights detected issues and provides focused recommendations for improvement.</p></div>
+    </section>
+  </main>
+  <footer>Graduation Project • AI-Based Code Health Monitoring System</footer>
+
+  <script src="https://cdn.jsdelivr.net/pyodide/v0.26.4/full/pyodide.js"></script>
+  <script>
+    const EXAMPLE = `def calculate_total(items):
+    total = 0
+    for item in items:
+        if item["active"]:
+            if item["type"] == "A":
+                total += item["price"]
+            elif item["type"] == "B":
+                total += item["price"] * 0.9
+            else:
+                total += item["price"]
+    return total
+`;
+    const $ = (id) => document.getElementById(id);
+    const codeEl = $('code'), btn = $('analyze'), resultsEl = $('results');
+    codeEl.value = EXAMPLE;
+    $('loadExample').addEventListener('click', () => { codeEl.value = EXAMPLE; codeEl.focus(); });
+
+    const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+    let engine = null;
+
+    function setEngine(state, text) {
+      $('engine').className = 'engine ' + state;
+      $('engineText').textContent = text;
+    }
+
+    async function init() {
+      try {
+        const pyodide = await loadPyodide();
+        const files = ['analyzer.py', 'forest.py', 'engine.py'];
+        for (const f of files) {
+          const r = await fetch(f);
+          if (!r.ok) throw new Error('Could not load ' + f);
+          pyodide.FS.writeFile(f, await r.text());
+        }
+        const model = await (await fetch('model.json')).text();
+        engine = pyodide.pyimport('engine');
+        engine.load(model);
+        setEngine('ready', 'Engine ready');
+        btn.disabled = false;
+      } catch (e) {
+        console.error(e);
+        setEngine('fail', 'Could not load the Python engine. Check your connection and reload.');
+      }
+    }
+
+    function render(src, r) {
+      if (!r.valid) {
+        resultsEl.innerHTML = `<div class="alert error"><strong>Analysis could not be completed.</strong><br>${esc(r.error)}</div>`;
+        return;
+      }
+      const m = r.metrics, ai = r.ai;
+      const labels = [['Lines of Code','lines_of_code'],['Functions','functions'],['Classes','classes'],['Complexity','cyclomatic_complexity'],['Duplication','code_duplication'],['Unused Variables','unused_variables'],['Max Nesting','max_nesting'],['Avg. Function Length','avg_function_length']];
+      const status = ai.label === 'Healthy'
+        ? '<div class="status good">✓ Healthy</div>'
+        : '<div class="status warn">! Potentially Problematic</div>';
+      resultsEl.innerHTML = `
+        <section class="result-hero">
+          <div><p class="eyebrow">CODE HEALTH REPORT</p><h2 style="font-size:32px;margin:6px 0">Analysis completed</h2><p>Static analysis and AI classification for the submitted Python code.</p></div>
+          <div class="score-card"><div class="score">${m.health_score}</div><div><strong>/ 100</strong><small>Health score</small></div></div>
+        </section>
+        <section class="grid metrics-grid">${labels.map(([l,k]) => `<div class="metric"><span>${l}</span><strong>${esc(m[k])}</strong></div>`).join('')}</section>
+        <section class="grid two-col">
+          <div class="panel ai-panel">
+            <div class="panel-head"><div><p class="eyebrow">MACHINE LEARNING</p><h2>AI Classification</h2></div></div>
+            ${status}
+            <p class="confidence">Model confidence: <strong>${ai.confidence}%</strong></p>
+            <p class="muted">The AI output is decision-support information and should be reviewed alongside static-analysis findings.</p>
+          </div>
+          <div class="panel"><p class="eyebrow">DETECTED ISSUES</p><h2>What needs attention?</h2>
+            <div class="issues">${r.issues.map(i => `<div class="issue"><span class="severity ${esc(i.severity.toLowerCase())}">${esc(i.severity)}</span><div><strong>${esc(i.title)}</strong><p>${esc(i.detail)}</p></div></div>`).join('')}</div>
+          </div>
+        </section>
+        <section class="panel"><div class="panel-head"><div><p class="eyebrow">RECOMMENDATIONS</p><h2>Suggested improvements</h2></div></div><ul class="recommendations">${r.recommendations.map(x => `<li>✓ ${esc(x)}</li>`).join('')}</ul></section>
+        <section class="panel code-panel"><div class="panel-head"><div><p class="eyebrow">SUBMITTED SOURCE</p><h2>Python code</h2></div></div><pre><code>${esc(src)}</code></pre></section>`;
+    }
+
+    btn.addEventListener('click', () => {
+      const src = codeEl.value;
+      if (!src.trim()) { resultsEl.hidden = false; resultsEl.innerHTML = '<div class="alert error">Please provide Python source code.</div>'; return; }
+      if (src.length > 512 * 1024) { resultsEl.hidden = false; resultsEl.innerHTML = '<div class="alert error">The submitted code is too large. Please keep it below 512 KB.</div>'; return; }
+      let r;
+      try { r = JSON.parse(engine.run(src)); }
+      catch (e) { r = { valid: false, error: 'Unexpected error: ' + e.message }; }
+      resultsEl.hidden = false;
+      render(src, r);
+      resultsEl.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    });
+
+    init();
+  </script>
+</body>
+</html>
